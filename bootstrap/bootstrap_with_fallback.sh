@@ -24,9 +24,14 @@ auto_update() {
         source "$CACHE_FILE" && _auto_update_main "$UPDATE_MODE" "$@" && return 0
     fi
 
-    if curl -sS --max-time 30 "$ENGINE_URL" -o "$CACHE_FILE" 2>/dev/null; then
+    # Engine nur bei HTTP 2xx + Shebang in den Cache (sonst wuerde eine Fehlerseite gesourced)
+    local _EngineTmp="$CACHE_FILE.tmp.$$"
+    if curl -fsS --max-time 30 "$ENGINE_URL" -o "$_EngineTmp" 2>/dev/null \
+        && [[ -s "$_EngineTmp" && "$(head -n1 "$_EngineTmp")" == '#!/'*sh* ]] \
+        && mv -f "$_EngineTmp" "$CACHE_FILE"; then
         source "$CACHE_FILE" && _auto_update_main "$UPDATE_MODE" "$@" && return 0
     fi
+    rm -f "$_EngineTmp"
 
     # Bootstrap fehlgeschlagen - Fallback-Updater
     echo "⚠️  Engine nicht erreichbar - nutze Fallback-Updater"
@@ -151,27 +156,39 @@ _fallback_updater() {
     echo "ℹ️  Lade Update herunter..."
     local temp_download="/tmp/auto_update_download_$$"
 
-    curl -sS --max-time 30 -L "${curl_headers[@]}" "$asset_url" -o "$temp_download" || {
-        echo "❌ Download fehlgeschlagen"
+    # Fail-closed (Issue #7): nur HTTP 2xx, nicht leer, Shebang vorhanden.
+    local http_code
+    http_code=$(curl -fsS --max-time 30 -L -w '%{http_code}' "${curl_headers[@]}" -o "$temp_download" "$asset_url") || {
+        echo "❌ Download fehlgeschlagen (HTTP ${http_code:-?})"
         rm -f "$temp_download"
         return 1
     }
+    if [[ "$http_code" != 2?? ]]; then
+        echo "❌ Download fehlgeschlagen (HTTP $http_code)"
+        rm -f "$temp_download"
+        return 1
+    fi
+    if [[ ! -s "$temp_download" || "$(head -n1 "$temp_download")" != '#!/'*sh* ]]; then
+        echo "❌ Heruntergeladene Datei ist leer oder kein Shell-Script — Update abgebrochen"
+        rm -f "$temp_download"
+        return 1
+    fi
 
     # Backup
     local backup_path="${0}.backup.$(date +%Y%m%d_%H%M%S)"
     cp "$0" "$backup_path" 2>/dev/null
 
-    # Replace
-    if cat "$temp_download" > "$0"; then
-        chmod +x "$0"
+    # Atomar ersetzen: Temp-Datei im Zielordner, dann mv
+    local tmp_new="${0}.update.$$"
+    cp -p "$0" "$tmp_new" 2>/dev/null || true
+    if cat "$temp_download" > "$tmp_new" && chmod +x "$tmp_new" && mv -f "$tmp_new" "$0"; then
         rm -f "$temp_download"
         echo "✅ Update auf Version $remote_version abgeschlossen"
         echo "ℹ️  Script wird neu gestartet..."
         exec "$0" "$@"
     else
         echo "❌ Script-Update fehlgeschlagen"
-        [[ -f "$backup_path" ]] && cp "$backup_path" "$0"
-        rm -f "$temp_download"
+        rm -f "$tmp_new" "$temp_download"
         return 1
     fi
 }

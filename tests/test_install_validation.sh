@@ -163,6 +163,15 @@ for _T in "${_TARGETS[@]}"; do
     _RunCase "$_Label" "$_Mod" "$_Call" d-good       ok         0
 done
 
+# Fallback-Updater im Bootstrap: nur die Fehlerfaelle (er kennt kein Token-Preserve).
+_Label=fallback; _Mod=bootstrap/bootstrap_with_fallback.sh; _Call="$_GH_CFG; _fallback_updater"
+echo "== $_Label ($_Mod)"
+_RunCase "$_Label" "$_Mod" "$_Call" a-404        404        0
+_RunCase "$_Label" "$_Mod" "$_Call" a-404shebang 404shebang 0
+_RunCase "$_Label" "$_Mod" "$_Call" a-500        500        0
+_RunCase "$_Label" "$_Mod" "$_Call" b-empty      empty      0
+_RunCase "$_Label" "$_Mod" "$_Call" e-html200    html200    0
+
 # ---- Unit: _self_replace direkt (leerer / kopfloser Inhalt) -----------------
 for _Mod in lib/auto_update_engine.sh lib/auto_update_github_only.sh lib/auto_update_direct_only.sh standalone/auto_update_standalone.sh; do
     echo "== _self_replace ($_Mod)"

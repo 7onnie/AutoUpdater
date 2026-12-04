@@ -1,7 +1,7 @@
 #!/bin/sh
 # Faehrt alle Testskripte aus tests/. Kein bats, keine macOS-Werkzeuge.
 # Ein fehlgeschlagenes Testskript bricht den Lauf NICHT ab; am Ende steht die
-# Summenzeile "N bestanden / M gefallen" (je Testskript), rc != 0 sobald eines faellt.
+# Summenzeile "N bestanden / M gescheitert" (je Testskript), rc != 0 sobald eines faellt.
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PASSED=0
 FAILED=0
@@ -33,8 +33,9 @@ run_test test_cwd_preserved.sh
 run_test test_standalone_args.sh
 run_test test_install_validation.sh
 run_test test_restart_loop.sh
+run_test test_dryrun_archive.sh
 
 echo "=========================================="
 [ -n "$FAILED_NAMES" ] && echo "Gefallen:$FAILED_NAMES"
-echo "$PASSED bestanden / $FAILED gefallen"
+echo "$PASSED bestanden / $FAILED gescheitert"
 [ "$FAILED" -eq 0 ]

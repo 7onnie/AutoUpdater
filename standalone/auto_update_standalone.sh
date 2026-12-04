@@ -25,6 +25,8 @@
 # Globale Update-Konfiguration
 UPDATE_VERBOSE="${UPDATE_VERBOSE:-0}"
 UPDATE_DRY_RUN="${UPDATE_DRY_RUN:-0}"
+# Fail-closed (Issue #5): nur "0" erlaubt Schreibzugriffe, jeder andere Wert gilt als Dry-Run.
+case "$UPDATE_DRY_RUN" in 0|1) ;; *) UPDATE_DRY_RUN=1 ;; esac
 UPDATE_LOG="${UPDATE_LOG:-}"
 UPDATE_CACHE_DIR="${UPDATE_CACHE_DIR:-/tmp/auto_update_cache}"
 UPDATE_CACHE_LIFETIME="${UPDATE_CACHE_LIFETIME:-1440}"
@@ -458,7 +460,11 @@ _update_github_release() {
             return 1
         fi
 
-        if [[ -d "$extract_dir/DEP" ]]; then
+        # Zusätzliche Dateien nur bei eindeutigem Normallauf schreiben (fail-closed,
+        # Issue #5): alles außer UPDATE_DRY_RUN=0 gilt als Dry-Run.
+        [[ "$UPDATE_DRY_RUN" != "0" ]] && _log INFO "[DRY-RUN] Würde DEP und zusätzliche Scripts nicht schreiben"
+
+        if [[ "$UPDATE_DRY_RUN" == "0" && -d "$extract_dir/DEP" ]]; then
             local dep_target="$(dirname "$0")/DEP"
             _log INFO "Kopiere Dependencies nach $dep_target"
             mkdir -p "$dep_target"
@@ -470,7 +476,7 @@ _update_github_release() {
         local current_script_name="$(basename "$0")"
         local additional_scripts=$(find "$extract_dir" -maxdepth 1 -type f \( -name "*.sh" -o -name "*.command" \) ! -name "$current_script_name")
 
-        if [[ -n "$additional_scripts" ]]; then
+        if [[ "$UPDATE_DRY_RUN" == "0" && -n "$additional_scripts" ]]; then
             _log DEBUG "Kopiere zusätzliche Scripts: $additional_scripts"
             while IFS= read -r script; do
                 cp "$script" "$script_target_dir/" 2>/dev/null && chmod +x "$script_target_dir/$(basename "$script")"

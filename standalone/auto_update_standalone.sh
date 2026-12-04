@@ -42,12 +42,33 @@ _log() {
         SUCCESS) echo "✅ $message" ;;
         WARN)  echo "⚠️  $message" ;;
         ERROR) echo "❌ $message" ;;
-        DEBUG) [[ "$UPDATE_VERBOSE" == "1" ]] && echo "🔍 $message" ;;
+        # DEBUG nach stderr: stdout ist der Datenstrom, aus dem Skriptinhalt
+        # gesammelt wird ($(...)) — Diagnosen duerfen dort nie landen (Issue #4).
+        DEBUG) [[ "$UPDATE_VERBOSE" == "1" ]] && echo "🔍 $message" >&2 ;;
     esac
 
     if [[ -n "$UPDATE_LOG" ]]; then
         echo "[$(date '+%Y-%m-%d %H:%M:%S')] [$level] $message" >> "$UPDATE_LOG"
     fi
+}
+
+# Laedt <url> nach <out>. Gueltig NUR bei HTTP 2xx (fail-closed, Issue #7):
+# -f lehnt >=400 ab, zusaetzlich wird der gemeldete Status geprueft.
+# Bei jedem Fehler wird <out> entfernt und 1 zurueckgegeben.
+_au_fetch() {
+    local out="$1"; shift
+    local code
+    code=$(curl -fsS --max-time "$UPDATE_TIMEOUT" -L -w '%{http_code}' -o "$out" "$@") || {
+        rm -f "$out"
+        _log ERROR "Download fehlgeschlagen (HTTP ${code:-?})"
+        return 1
+    }
+    case "$code" in
+        2??) return 0 ;;
+    esac
+    rm -f "$out"
+    _log ERROR "Download fehlgeschlagen (HTTP ${code:-?})"
+    return 1
 }
 
 _check_dependencies() {
@@ -154,20 +175,34 @@ _self_replace() {
         return 0
     fi
 
+    # Fail-closed (Issue #7): nur nicht-leerer Inhalt mit Shebang wird installiert.
+    if [[ -z "$new_content" ]]; then
+        _log ERROR "Neue Version ist leer — Update abgebrochen"
+        return 1
+    fi
+    local first_line="${new_content%%$'\n'*}"
+    if [[ "$first_line" != '#!/'*sh* ]]; then
+        _log ERROR "Neue Version ist kein gültiges Shell-Script — Update abgebrochen"
+        return 1
+    fi
+
     # NEU: Sensitive Variablen preserven
     new_content=$(_preserve_sensitive_vars "$script_path" "$new_content")
 
     local backup_path
     backup_path=$(_backup_script "$script_path")
 
-    if echo "$new_content" > "$script_path"; then
-        chmod +x "$script_path"
+    # Atomar: Temp-Datei im Zielverzeichnis (gleiches Dateisystem), dann mv.
+    # Bei jedem Fehler bleibt das bisherige Skript unangetastet (kein Rollback noetig).
+    local tmp_path="${script_path}.update.$$"
+    cp -p "$script_path" "$tmp_path" 2>/dev/null || true
+    if printf '%s\n' "$new_content" > "$tmp_path" && chmod +x "$tmp_path" && mv -f "$tmp_path" "$script_path"; then
         _log SUCCESS "Script erfolgreich aktualisiert"
         find "$(dirname "$script_path")" -name "$(basename "$script_path").backup.*" -type f | sort -r | tail -n +4 | xargs rm -f 2>/dev/null
         return 0
     else
+        rm -f "$tmp_path"
         _log ERROR "Script-Update fehlgeschlagen"
-        _rollback_script "$script_path" "$backup_path"
         return 1
     fi
 }
@@ -390,9 +425,7 @@ _update_github_release() {
         download_headers=("${curl_headers[@]}")
     fi
 
-    if ! curl -sS --max-time "$UPDATE_TIMEOUT" -L "${download_headers[@]}" "$asset_url" -o "$temp_download"; then
-        _log ERROR "Download fehlgeschlagen"
-        rm -f "$temp_download"
+    if ! _au_fetch "$temp_download" "${download_headers[@]}" "$asset_url"; then
         return 1
     fi
 
@@ -562,7 +595,7 @@ _update_direct_download() {
         _log INFO "Prüfe Remote-Version..."
 
         local remote_version
-        remote_version=$(curl -sS --max-time "$UPDATE_TIMEOUT" "$version_url" 2>/dev/null | tr -d '"\n ')
+        remote_version=$(curl -fsS --max-time "$UPDATE_TIMEOUT" "$version_url" 2>/dev/null | tr -d '"\n ')
 
         if [[ -n "$remote_version" ]]; then
             local current_version="${SCRIPT_VERSION:-unknown}"
@@ -591,9 +624,7 @@ _update_direct_download() {
 
     local temp_download="/tmp/auto_update_download_$$"
 
-    if ! curl -sS --max-time "$UPDATE_TIMEOUT" -L "$download_url" -o "$temp_download"; then
-        _log ERROR "Download fehlgeschlagen"
-        rm -f "$temp_download"
+    if ! _au_fetch "$temp_download" "$download_url"; then
         return 1
     fi
 

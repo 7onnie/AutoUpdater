@@ -28,10 +28,15 @@ auto_update() {
     fi
 
     # Cache abgelaufen oder nicht vorhanden - neu laden
-    if curl -sS --max-time 30 "$ENGINE_URL" -o "$CACHE_FILE" 2>/dev/null; then
+    # Nur HTTP 2xx + Shebang landen im Cache (sonst wuerde eine Fehlerseite gesourced)
+    local _EngineTmp="$CACHE_FILE.tmp.$$"
+    if curl -fsS --max-time 30 "$ENGINE_URL" -o "$_EngineTmp" 2>/dev/null \
+        && [[ -s "$_EngineTmp" && "$(head -n1 "$_EngineTmp")" == '#!/'*sh* ]] \
+        && mv -f "$_EngineTmp" "$CACHE_FILE"; then
         # Erfolgreich geladen - ausführen
         source "$CACHE_FILE" && _auto_update_main "$UPDATE_MODE" "$@" && return 0
     else
+        rm -f "$_EngineTmp"
         # Download fehlgeschlagen
         echo "⚠️  Auto-Update Engine nicht erreichbar. Script läuft ohne Update-Check weiter."
         return 1

@@ -220,9 +220,27 @@ create_installer() {
             source_script="$backup_path"
         fi
     else
-        cp "$original_script" "$backup_path"
+        if ! cp "$original_script" "$backup_path"; then
+            log_error "Backup konnte nicht angelegt werden: $backup_path"
+            return 1
+        fi
         log_success "Original gesichert: $backup_path"
     fi
+
+    # Issue #9: installer_path == original_script wird gleich ueberschrieben.
+    # Der Header darf deshalb nur aus einer unveraenderlichen Kopie gelesen werden.
+    # Fail-closed: scheitert die Kopie, wird nichts geschrieben (Original bleibt).
+    _INSTALLER_SNAPSHOT=$(mktemp "${TMPDIR:-/tmp}/migrate_src.XXXXXX") || {
+        log_error "Temporaere Quellkopie konnte nicht angelegt werden"
+        return 1
+    }
+    trap 'rm -f "$_INSTALLER_SNAPSHOT"' EXIT
+    if ! cp "$source_script" "$_INSTALLER_SNAPSHOT"; then
+        log_error "Quelle konnte nicht kopiert werden: $source_script"
+        rm -f "$_INSTALLER_SNAPSHOT"
+        return 1
+    fi
+    source_script="$_INSTALLER_SNAPSHOT"
 
     # 2. Header extrahieren (bis zur ersten Funktion oder Hauptlogik)
     local header_end=$(grep -n "^[a-zA-Z_][a-zA-Z0-9_]*() {" "$source_script" | head -1 | cut -d: -f1)
@@ -319,6 +337,7 @@ main "\$@"
 INSTALLER_CONFIG
 
     chmod +x "$installer_path"
+    rm -f "$_INSTALLER_SNAPSHOT"
 
     log_success "Installer erstellt:"
     echo "  Original (Backup): $backup_path"
@@ -906,7 +925,10 @@ main() {
             exit 1
         fi
 
-        create_installer "$SCRIPT_PATH" "$REPO_NAME" "$SHARE_TOKEN" "$VERSION"
+        create_installer "$SCRIPT_PATH" "$REPO_NAME" "$SHARE_TOKEN" "$VERSION" || {
+            log_error "Installer-Erzeugung fehlgeschlagen — nichts installiert"
+            exit 1
+        }
     fi
 
     # === MIGRATION COMPLETE ===
@@ -917,5 +939,7 @@ main() {
     exit 0
 }
 
-# Run main
-main "$@"
+# Run main (nicht beim Sourcen, damit Tests einzelne Funktionen aufrufen koennen)
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

@@ -34,6 +34,8 @@ run_test test_standalone_args.sh
 run_test test_install_validation.sh
 run_test test_restart_loop.sh
 run_test test_dryrun_archive.sh
+run_test test_bootstrap_args.sh
+run_test test_migrate_installer.sh
 
 echo "=========================================="
 [ -n "$FAILED_NAMES" ] && echo "Gefallen:$FAILED_NAMES"

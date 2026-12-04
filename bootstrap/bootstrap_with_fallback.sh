@@ -35,7 +35,7 @@ auto_update() {
 
     # Bootstrap fehlgeschlagen - Fallback-Updater
     echo "⚠️  Engine nicht erreichbar - nutze Fallback-Updater"
-    _fallback_updater
+    _fallback_updater "$@"
 }
 
 _au_split_version() {
@@ -94,6 +94,7 @@ _compare_versions() {
 }
 
 _fallback_updater() {
+    # Argumente: die Originalargumente des Skripts (fuer den exec-Neustart unten)
     # Minimaler GitHub Release Updater als Fallback
     command -v curl &> /dev/null || { echo "❌ curl nicht gefunden"; return 1; }
 

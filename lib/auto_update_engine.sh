@@ -663,6 +663,39 @@ _update_git_pull() {
 # DIRECT DOWNLOAD UPDATE MODE
 # ==========================================
 
+# Issue #6: Neustart-Deckel. AU_RESTART_COUNT wird vor jedem Neustart erhoeht und
+# an den neuen Prozess vererbt; ab UPDATE_MAX_RESTARTS (Standard 3) wird nicht mehr
+# installiert/neu gestartet. Unlesbarer Zaehler = Deckel erreicht (fail-closed).
+_au_restart_guard() {
+    local max="${UPDATE_MAX_RESTARTS:-3}" count="${AU_RESTART_COUNT:-0}"
+    if ! [[ "$count" =~ ^[0-9]+$ && "$max" =~ ^[0-9]+$ ]] || [[ "$count" -ge "$max" ]]; then
+        _log ERROR "Neustart-Deckel erreicht (AU_RESTART_COUNT='$count', max $max) — Update abgebrochen, kein Neustart"
+        return 1
+    fi
+    return 0
+}
+
+# Issue #6: Version des heruntergeladenen Skripts gegen die laufende pruefen.
+# Rueckgabe: 0 = Download ist nachweislich neuer (installieren + neu starten),
+#            10 = gleich oder aelter (nichts tun, kein Fehler),
+#            1 = Version nicht bestimmbar (Fehler, nichts installieren).
+_au_check_downloaded_version() {
+    local file="$1" cur="${SCRIPT_VERSION:-}" new cmp
+    new=$(grep -m1 '^SCRIPT_VERSION=' "$file" | cut -d'"' -f2 | tr -d "'")
+    if [[ -z "$new" || -z "$cur" ]]; then
+        _log ERROR "Version nicht bestimmbar (lokal '${cur:-<leer>}', Download '${new:-<leer>}') — kein Update, kein Neustart" >&2
+        return 1
+    fi
+    cmp=0
+    _compare_versions "$cur" "$new" || cmp=$?
+    case "$cmp" in
+        1) return 0 ;;
+        0) _log SUCCESS "Script ist bereits auf dem neuesten Stand ($cur)"; return 10 ;;
+        2) _log WARN "Lokale Version ($cur) ist neuer als Download ($new)"; return 10 ;;
+        *) _log ERROR "Version nicht lesbar (lokal '$cur', Download '$new') — kein Update, kein Neustart" >&2; return 1 ;;
+    esac
+}
+
 _update_direct_download() {
     _log DEBUG "Starte Direct Download Update-Modus"
 
@@ -730,6 +763,19 @@ _update_direct_download() {
         return 1
     fi
 
+    # Issue #6: nur installieren/neu starten, wenn die Version nachweislich neuer ist.
+    local _au_vrc=0
+    _au_check_downloaded_version "$temp_download" || _au_vrc=$?
+    if [[ $_au_vrc -ne 0 ]]; then
+        rm -f "$temp_download"
+        [[ $_au_vrc -eq 10 ]] && return 0
+        return 1
+    fi
+    if ! _au_restart_guard; then
+        rm -f "$temp_download"
+        return 1
+    fi
+
     # Script ersetzen
     if ! _self_replace "$0" "$(cat "$temp_download")"; then
         rm -f "$temp_download"
@@ -742,6 +788,7 @@ _update_direct_download() {
     _log INFO "Script wird neu gestartet..."
 
     if [[ "$UPDATE_DRY_RUN" != "1" ]]; then
+        export AU_RESTART_COUNT=$(( ${AU_RESTART_COUNT:-0} + 1 ))
         exec "$0" ${_AU_ORIG_ARGS[@]+"${_AU_ORIG_ARGS[@]}"}
     fi
 

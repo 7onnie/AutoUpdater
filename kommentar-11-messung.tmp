@@ -1,0 +1,8 @@
+Messung vor Arbeitsbeginn (Branch auftrag/9395-11, Basis 755ebcc):
+
+- Kein Fix fuer #11 oder #10 liegt auf main oder einem Branch vor. `git log --all` und `git branch -a` zeigen nur Token-Rotation-Branches (fix/issue-1-*, fix/token-rotation-precedence), die Rettungs-Branches und auftrag/9320-11.
+- 755ebcc (#12) behaelt nur die Script-Argumente beim Neustart und begrenzt das Backup-Cleanup. Es loest den Skriptpfad nicht auf: `exec "$0"` steht weiterhin nach `cd "$repo_path"`. Das ist #10 und bleibt offen.
+- `_compare_versions` in lib/auto_update_engine.sh:216 vergleicht weiter lexikalisch (`[[ "$current" < "$remote" ]]`). Dieselbe Logik steckt in standalone/auto_update_standalone.sh:175, lib/auto_update_direct_only.sh:91 und lib/auto_update_github_only.sh:92.
+- `exec "$0"` nach `cd` steht ausserdem in standalone/auto_update_standalone.sh:433 und lib/auto_update_git_only.sh:42.
+
+Ich baue daher beide Fixes neu, in einem Branch. Zusaetzlich zur Engine ziehe ich die Kopien in standalone/ und lib/*_only.sh nach, soweit sie im Update-Pfad liegen.

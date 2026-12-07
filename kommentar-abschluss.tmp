@@ -1,0 +1,26 @@
+Ergebnis Branch `auftrag/9395-11` (Fix fuer #11 und #10 zusammen; Basis 755ebcc). Nicht gemergt, Issues bleiben offen.
+
+**Fix #11 (Versionsvergleich):** `_compare_versions` vergleicht feldweise numerisch (Split an `.`, fehlende Felder = 0, `v`/`V` und fuehrende Nullen ignoriert, Vergleich ueber Laenge dann Text, kein Oktal-/Ueberlaufproblem). Reines Bash, auch fuer 3.2 geschrieben (kein `sort -V`, keine assoziativen Arrays, kein `${var,,}`). Unlesbare Version: Rueckgabe 3, Meldung auf stderr, alle Aufrufer brechen ab (kein Update). Das gilt auch fuer `unknown` (SCRIPT_VERSION nicht gesetzt) und Suffixe wie `1.0.0-beta`; die gelten jetzt als unlesbar. Geaendert in Engine, standalone, direct_only, github_only.
+
+**Fix #10 (Relativer Pfad):** `_au_abs_path` (cd + `pwd -P`, ohne realpath/readlink -f) loest `$0` VOR cd/git auf; `exec` startet ueber den absoluten Pfad. Geaendert im Git-Modus von Engine, standalone und git_only. Die uebrigen `exec "$0"` (Release/Direct-Modus) machen kein `cd` und blieben unveraendert.
+
+**Rot (Basis-Code 755ebcc, gleiche Tests):**
+- test_version_compare: Engine, standalone, direct_only, github_only je `7/19 gruen`; rot u.a. `1.9.0 vs 1.10.0 -> 2 (erwartet 1)`, `2.0 vs 2.0.0 -> 1 (erwartet 0)`, alle 7 unlesbar-Faelle.
+- test_relpath_restart: 4 von 4 rot, `rc=127 starts=1`, z.B. `.../lib/auto_update_engine.sh: line 566: .../repo/skript.sh: No such file or directory`.
+
+**Gruen (Branch):** Suite komplett: test_all_modes `Total: 15 / Passed: 16 / Failed: 0` (der Zaehler 15 vs 16 stammt aus dem bestehenden Test, nicht von mir), test_credential_rotation `Total: 12 / Passed: 12 / Failed: 0`, test_version_compare 4x `19/19 gruen`, test_relpath_restart 4/4 gruen (Neustart-Pfad absolut, Argumente `a1 b 2` bleiben erhalten).
+
+**Mutanten (je Test rot, danach Original wiederhergestellt):**
+1. Laengenvergleich entfernt (Engine): test_version_compare `1.9.0 vs 1.10.0` und `9.9.9 vs 10.0.0` rot, 17/19.
+2. Remote-unlesbar liefert `return 1` statt 3: test_version_compare, 4 unlesbar-Faelle rot, 15/19.
+3. Engine `exec "$0"` statt absolutem Pfad: test_relpath_restart, 2 Faelle rot (rc=127).
+4. git_only `exec "$0"`: test_relpath_restart, 2 Faelle rot (rc=127).
+Zwischen den Mutanten habe ich nicht jeweils eine volle gruene Summe gezeigt, sondern nach der Wiederherstellung einen gruenen Gesamtlauf (siehe oben).
+
+**Umgebung:** `bash --version` ist fuer mich gesperrt; die Tests geben `$BASH_VERSION` aus: `5.2.37(1)-release`. Auf macOS-Bash 3.2 habe ich NICHT getestet; ich habe nur Konstrukte genutzt, die 3.2 kennt (`read -a`, `<<<`, `=~` mit festem Muster, `local -a`, C-Schleife). Das bleibt zu pruefen.
+
+**Diff-Umfang (`git diff --stat 755ebcc HEAD`):** 8 Dateien, 486 Einfuegungen, 48 Loeschungen (+ ein Folge-Commit nur fuer Dateimodi). `bin/suite.sh` ruft die zwei neuen Tests auf.
+
+**Deploy-Beleg:** `deploy-beleg.py` meldet fuer alle 5 geaenderten Dateien `NICHT_IN_VERTEILLISTE` (0/5). Das ist erwartbar: der AutoUpdater ist Client-Code, kein Teil des ausgerollten Servers. Dienststatus: `systemctl is-active claude-remote` -> `inactive` (Unit-Name geraten; fuer diese Aenderung ohne Bedeutung). HTTP-Status nicht gemessen, es gibt hier keinen Dienst dazu.
+
+**Offen / Hinweis:** Ich halte beide Issues fuer erfuellt, soweit die Tests es abdecken. Der Standalone-Git-Pfad ist nur ueber die Engine-Logik indirekt abgedeckt (nicht im relpath-Test). Bootstrap-/Beispiel-Skripte mit `exec "$0" "$@"` habe ich nicht angefasst.

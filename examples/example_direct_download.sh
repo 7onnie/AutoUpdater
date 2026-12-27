@@ -26,7 +26,7 @@ UPDATE_DOWNLOAD_URL="https://raw.githubusercontent.com/7onnie/AutoUpdater/main/e
 
 if [[ -f "$(dirname "$0")/../lib/auto_update_direct_only.sh" ]]; then
     source "$(dirname "$0")/../lib/auto_update_direct_only.sh"
-    auto_update_direct
+    auto_update_direct "$@"
 elif [[ -f "$(dirname "$0")/../lib/auto_update_engine.sh" ]]; then
     source "$(dirname "$0")/../lib/auto_update_engine.sh"
     _auto_update_main "$UPDATE_MODE" "$@"

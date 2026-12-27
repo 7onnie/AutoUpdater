@@ -24,7 +24,7 @@ UPDATE_GIT_BRANCH="master"  # oder "main", "develop", etc.
 
 if [[ -f "$(dirname "$0")/../lib/auto_update_git_only.sh" ]]; then
     source "$(dirname "$0")/../lib/auto_update_git_only.sh"
-    auto_update_git
+    auto_update_git "$@"
 elif [[ -f "$(dirname "$0")/../lib/auto_update_engine.sh" ]]; then
     source "$(dirname "$0")/../lib/auto_update_engine.sh"
     _auto_update_main "$UPDATE_MODE" "$@"

@@ -34,7 +34,7 @@ GITHUB_TOKEN="${GITHUB_TOKEN:-}"  # Aus Umgebungsvariable
 
 if [[ -f "$(dirname "$0")/../lib/auto_update_github_only.sh" ]]; then
     source "$(dirname "$0")/../lib/auto_update_github_only.sh"
-    auto_update_github
+    auto_update_github "$@"
 elif [[ -f "$(dirname "$0")/../lib/auto_update_engine.sh" ]]; then
     source "$(dirname "$0")/../lib/auto_update_engine.sh"
     _auto_update_main "$UPDATE_MODE" "$@"

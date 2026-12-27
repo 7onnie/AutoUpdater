@@ -222,25 +222,29 @@ create_installer() {
     else
         if ! cp "$original_script" "$backup_path"; then
             log_error "Backup konnte nicht angelegt werden: $backup_path"
+            # Halbes Backup nicht liegen lassen: der naechste Lauf hielte es fuer gueltig
+            rm -f "$backup_path"
             return 1
         fi
         log_success "Original gesichert: $backup_path"
     fi
 
-    # Issue #9: installer_path == original_script wird gleich ueberschrieben.
-    # Der Header darf deshalb nur aus einer unveraenderlichen Kopie gelesen werden.
-    # Fail-closed: scheitert die Kopie, wird nichts geschrieben (Original bleibt).
-    _INSTALLER_SNAPSHOT=$(mktemp "${TMPDIR:-/tmp}/migrate_src.XXXXXX") || {
-        log_error "Temporaere Quellkopie konnte nicht angelegt werden"
+    # Issue #9: installer_path == original_script wird am Ende ueberschrieben.
+    # Der Header wird deshalb aus einer Kopie gelesen und der Installer erst
+    # vollstaendig im Temp-Ordner gebaut. Jeder Schreibschritt prueft sich selbst:
+    # der Aufruf `create_installer ... ||` schaltet set -e in dieser Funktion ab.
+    _INSTALLER_TMP=$(mktemp -d "${TMPDIR:-/tmp}/migrate_src.XXXXXX") || {
+        log_error "Temporaerer Ordner konnte nicht angelegt werden"
         return 1
     }
-    trap 'rm -f "$_INSTALLER_SNAPSHOT"' EXIT
-    if ! cp "$source_script" "$_INSTALLER_SNAPSHOT"; then
+    trap 'rm -rf "$_INSTALLER_TMP"' EXIT
+    local previous_target="$_INSTALLER_TMP/vorher"
+    local new_installer="$_INSTALLER_TMP/neu"
+    if ! cp "$source_script" "$_INSTALLER_TMP/quelle" || ! cp "$installer_path" "$previous_target"; then
         log_error "Quelle konnte nicht kopiert werden: $source_script"
-        rm -f "$_INSTALLER_SNAPSHOT"
         return 1
     fi
-    source_script="$_INSTALLER_SNAPSHOT"
+    source_script="$_INSTALLER_TMP/quelle"
 
     # 2. Header extrahieren (bis zur ersten Funktion oder Hauptlogik)
     local header_end=$(grep -n "^[a-zA-Z_][a-zA-Z0-9_]*() {" "$source_script" | head -1 | cut -d: -f1)
@@ -249,10 +253,13 @@ create_installer() {
     fi
     if [[ -z "$header_end" ]]; then
         header_end=30  # Fallback
+    else
+        # Die Fundzeile selbst (`name() {`) gehoert nicht mehr zum Header
+        header_end=$((header_end - 1))
     fi
 
     # 3. Installer erstellen
-    cat > "$installer_path" <<'INSTALLER_HEADER'
+    cat > "$new_installer" <<'INSTALLER_HEADER' || { log_error "Installer-Kopf nicht geschrieben"; return 1; }
 #!/bin/bash
 
 # ==========================================
@@ -269,7 +276,11 @@ create_installer() {
 INSTALLER_HEADER
 
     # 4. Original-Header hinzufügen (ohne Shebang, ohne alte Version)
-    sed -n '2,'"$header_end"'p' "$source_script" | grep -v "^SCRIPT_VERSION=" >> "$installer_path"
+    # Ein einzelnes sed statt `sed | grep -v`: die Pipe verschluckt den sed-Fehler
+    if ! sed -n '1,'"$header_end"'{1d;/^SCRIPT_VERSION=/!p;}' "$source_script" >> "$new_installer"; then
+        log_error "Original-Header konnte nicht uebernommen werden"
+        return 1
+    fi
 
     # 5. Auto-Update Konfiguration
     # Prüfe ob DEP-Ordner vorhanden
@@ -282,7 +293,7 @@ INSTALLER_HEADER
 UPDATE_IS_ARCHIVE=1"
     fi
 
-    cat >> "$installer_path" <<INSTALLER_CONFIG
+    cat >> "$new_installer" <<INSTALLER_CONFIG || { log_error "Installer-Konfiguration nicht geschrieben"; return 1; }
 
 # ==========================================
 # AUTO-UPDATE KONFIGURATION (INSTALLER)
@@ -336,8 +347,21 @@ auto_update "\$@"
 main "\$@"
 INSTALLER_CONFIG
 
-    chmod +x "$installer_path"
-    rm -f "$_INSTALLER_SNAPSHOT"
+    if ! bash -n "$new_installer"; then
+        log_error "Erzeugter Installer ist kein gueltiges Bash (Header mitten im Block abgeschnitten?)"
+        return 1
+    fi
+
+    # 6. Ziel erst jetzt ueberschreiben (cat statt mv: Rechte und Symlink bleiben)
+    if ! cat "$new_installer" > "$installer_path" || ! chmod +x "$installer_path"; then
+        log_error "Installer konnte nicht geschrieben werden: $installer_path"
+        if ! cmp -s "$previous_target" "$installer_path" && ! cat "$previous_target" > "$installer_path"; then
+            log_error "Zurueckschreiben gescheitert, bisheriger Inhalt liegt hier: $previous_target"
+            _INSTALLER_TMP=""  # Kopie behalten, nicht vom EXIT-Trap loeschen lassen
+        fi
+        return 1
+    fi
+    rm -rf "$_INSTALLER_TMP"
 
     log_success "Installer erstellt:"
     echo "  Original (Backup): $backup_path"
@@ -926,7 +950,7 @@ main() {
         fi
 
         create_installer "$SCRIPT_PATH" "$REPO_NAME" "$SHARE_TOKEN" "$VERSION" || {
-            log_error "Installer-Erzeugung fehlgeschlagen — nichts installiert"
+            log_error "Installer-Erzeugung fehlgeschlagen"
             exit 1
         }
     fi

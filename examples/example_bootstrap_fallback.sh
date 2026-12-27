@@ -41,7 +41,7 @@ auto_update() {
 
     # Bootstrap fehlgeschlagen - Fallback
     echo "⚠️  Engine nicht erreichbar - nutze Fallback-Updater"
-    _fallback_updater
+    _fallback_updater "$@"
 }
 
 _fallback_updater() {
